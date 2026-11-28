@@ -1,59 +1,65 @@
-# Wiring guide
+# Resistor-free prototype wiring
 
-Target: NodeMCU V3 / ESP-12E (ESP8266), DS3231 RTC, and 0.96-inch SSD1306
-128x64 I2C OLED. The OLED and RTC share the I2C bus.
+Use only the NodeMCU V3 / ESP-12E, DS3231 RTC, and 0.96-inch SSD1306 I2C OLED
+for the first hardware test. The built-in NodeMCU LED needs no external wiring
+or resistor. The physical acknowledgement switch is optional and disabled by
+default; use the serial `ACKNOWLEDGE` command instead.
 
 ## Connections
 
-| Component | Pin | NodeMCU / connection |
-|---|---|---|
-| DS3231 | VCC | 3V3 (check the RTC module supports 3.3V) |
-| DS3231 | GND | GND |
-| DS3231 | SDA | D2 / GPIO4 |
-| DS3231 | SCL | D1 / GPIO5 |
-| OLED | VDD | 3V3 |
-| OLED | GND | GND |
-| OLED | SDA | D2 / GPIO4, shared with RTC SDA |
-| OLED | SCK/SCL | D1 / GPIO5, shared with RTC SCL |
-| Red LED | Anode (long leg) | D5 / GPIO14 through 220-330 ohm resistor |
-| Red LED | Cathode (short leg) | GND |
-| Green LED | Anode (long leg) | D0 / GPIO16 through 220-330 ohm resistor |
-| Green LED | Cathode (short leg) | GND |
-| Buzzer | Signal | D6 / GPIO12, use a transistor driver if its current requires one |
-| Buzzer | Ground | GND |
-| Acknowledge switch | One terminal | D7 / GPIO13 |
-| Acknowledge switch | Other terminal | GND |
+Disconnect USB power while wiring. Use the labels printed on the NodeMCU board.
 
-Keep I2C signals at or below 3.3V. Power the OLED from 3.3V as the initial
-choice. Check the RTC module's I2C pull-ups too; do not let them pull SDA/SCL
-to 5V. All modules need a common ground. Never connect an external LED directly
-to an ESP8266 GPIO; use a series resistor. Check buzzer voltage/current before
-connecting it.
+| NodeMCU | Connect to |
+|---|---|
+| 3V3 | OLED VDD and DS3231 VCC (confirm module supports 3.3V) |
+| GND | OLED GND and DS3231 GND |
+| D1 / GPIO5 | OLED SCK/SCL |
+| D2 / GPIO4 | OLED SDA |
+| D5 / GPIO14 | DS3231 SCL |
+| D7 / GPIO13 | DS3231 SDA |
+| Built-in LED | No wire; controlled by `LED_BUILTIN` in firmware |
+| D7 / GPIO13 | Optional switch signal; disabled by default |
+| GND | Other terminal of optional switch |
+| D6 / GPIO12 | Reserved buzzer output; leave unconnected for initial build |
 
-The JHD162A LCD is not used in this configuration. It can be used later with an
-I2C backpack or a redesigned pin map.
+This firmware supports the separate I2C pin pairs above by switching the
+ESP8266 Wire pins before talking to each module. OLED bus: SDA D2 / SCL D1.
+RTC bus: SDA D7 / SCL D5. Do not join these signal lines together. Ensure both
+modules and NodeMCU share ground. At 3.3V, I2C pull-ups must not rise above
+3.3V. Do not power either I2C module at 5V for this prototype.
 
-## Firmware behavior
+### Optional switch, later
 
-- The DS3231 supplies time; the reminder activates daily at 08:00 RTC time.
-- At/after 08:00, the red LED blinks and the buzzer beeps until the switch is
-  pressed. A switch press before the alarm is due is ignored.
-- OLED shows the current time, next dose, active alert, or acknowledgement.
-- Acknowledgement date is stored in ESP8266 LittleFS and survives restarts.
-- Green LED stays on after acknowledgement until the RTC date changes.
-- If the RTC reports lost power, it is set to the computer's local time from
-  the firmware compile timestamp. Check Windows date, time, and timezone before
-  first upload.
+The switch is disabled and D7 is used by the RTC SDA line in this wiring. To
+add a switch later, choose another unused GPIO in `include/config.h` and adjust
+the RTC pin wiring to match. Firmware uses `INPUT_PULLUP`, debounces the
+contact, and ignores a switch held during startup until released and pressed
+again. For a three-terminal rocker, identify COM and the switched contact from
+its markings or with a continuity meter; do not guess the terminal order.
 
-OLED address defaults to `0x3C` (set in `src/main.cpp`). Some modules use `0x3D`.
+### Buzzer and external LEDs
 
-## CLI commands
+Leave the unknown buzzer disconnected. `BUZZER_MODE` is `Disabled` in
+`include/config.h`; a buzzer may only be enabled after its type, voltage, and
+current are confirmed. A GPIO must not directly drive a high-current or
+magnetic buzzer; that requires a correctly selected driver.
 
-```powershell
-pio run
-pio run -t upload
-pio device monitor
-```
+Leave external red/green LEDs disconnected because there are no series
+resistors. Never connect an external LED directly to a GPIO. The onboard LED
+provides the initial visual alert and acknowledgement indicator.
 
-The serial monitor uses 115200 baud. Upload and monitor ports are set to COM4
-in `platformio.ini`; update them if Windows assigns a different COM port.
+### DS3231 battery caution
+
+Inspect the coin cell and RTC board. Some ZS-042 boards charge the backup cell
+when powered. A non-rechargeable CR2032 must not be charged. If the board's
+charging circuit or battery compatibility is uncertain, remove the coin cell
+while powering the RTC for initial tests.
+
+## Expected I2C scan
+
+- `0x68` on the RTC bus (D7/D5): DS3231 RTC
+- `0x3C` or `0x3D`: SSD1306 OLED
+- `0x57`: possible EEPROM on some RTC boards
+
+The firmware explicitly probes the RTC and both common OLED addresses on their
+configured pin pairs.

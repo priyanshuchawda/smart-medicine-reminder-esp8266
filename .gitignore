@@ -1,6 +1,9 @@
 .pio/
+.build/
 .vscode/
 .idea/
+__pycache__/
+*.py[cod]
 Photos-1-001/
 *.mp4
 *.mov
