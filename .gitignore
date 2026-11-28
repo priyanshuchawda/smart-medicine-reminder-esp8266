@@ -1,0 +1,11 @@
+.pio/
+.vscode/
+.idea/
+Photos-1-001/
+*.mp4
+*.mov
+*.jpg
+*.jpeg
+*.png
+*.bin
+*.elf
