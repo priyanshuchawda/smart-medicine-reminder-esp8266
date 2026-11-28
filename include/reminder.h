@@ -5,6 +5,7 @@
 namespace reminder {
 
 enum class State : uint8_t { Waiting, Alarm, Acknowledged, Error };
+enum class DemoState : uint8_t { Idle, Countdown, Alarm, Acknowledged };
 
 struct DateTimeParts {
   int year;
@@ -42,39 +43,43 @@ inline bool elapsed(uint32_t now, uint32_t since, uint32_t interval) {
   return static_cast<uint32_t>(now - since) >= interval;
 }
 
-// A press is accepted only after a released state has been observed.
-class SwitchDebouncer {
+class DemoFlow {
  public:
-  void begin(bool isHigh, uint32_t now, uint32_t debounceMs) {
-    rawHigh_ = stableHigh_ = isHigh;
-    armed_ = isHigh;
-    changedAt_ = now;
-    debounceMs_ = debounceMs;
+  static constexpr uint32_t kCountdownMs = 5000;
+
+  void start(uint32_t now) {
+    state_ = DemoState::Countdown;
+    startedAt_ = now;
   }
 
-  bool update(bool isHigh, uint32_t now) {
-    if (isHigh != rawHigh_) {
-      rawHigh_ = isHigh;
-      changedAt_ = now;
-    }
-    if (rawHigh_ != stableHigh_ && elapsed(now, changedAt_, debounceMs_)) {
-      stableHigh_ = rawHigh_;
-      if (stableHigh_) {
-        armed_ = true;
-      } else if (armed_) {
-        armed_ = false;
-        return true;
-      }
+  bool update(uint32_t now) {
+    if (state_ == DemoState::Countdown && elapsed(now, startedAt_, kCountdownMs)) {
+      state_ = DemoState::Alarm;
+      return true;
     }
     return false;
   }
 
+  bool acknowledge() {
+    if (state_ != DemoState::Alarm) return false;
+    state_ = DemoState::Acknowledged;
+    return true;
+  }
+
+  void reset() { state_ = DemoState::Idle; }
+  DemoState state() const { return state_; }
+
+  uint8_t remainingSeconds(uint32_t now) const {
+    if (state_ != DemoState::Countdown) return 0;
+    const uint32_t passed = now - startedAt_;
+    if (passed >= kCountdownMs) return 0;
+    const uint32_t remaining = kCountdownMs - passed;
+    return static_cast<uint8_t>((remaining + 999U) / 1000U);
+  }
+
  private:
-  bool rawHigh_ = true;
-  bool stableHigh_ = true;
-  bool armed_ = false;
-  uint32_t changedAt_ = 0;
-  uint32_t debounceMs_ = 35;
+  DemoState state_ = DemoState::Idle;
+  uint32_t startedAt_ = 0;
 };
 
 inline State deriveState(bool rtcValid, bool storageReady, bool acknowledged,

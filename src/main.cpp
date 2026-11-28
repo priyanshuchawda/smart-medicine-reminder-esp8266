@@ -10,42 +10,32 @@
 constexpr uint8_t RTC_ADDRESS = 0x68;
 constexpr uint8_t OLED_ADDRESS_1 = 0x3C;
 constexpr uint8_t OLED_ADDRESS_2 = 0x3D;
-constexpr uint32_t DEBOUNCE_MS = 35;
 constexpr uint32_t BLINK_MS = 500;
-constexpr uint32_t BEEP_PERIOD_MS = 700;
-constexpr uint32_t BEEP_LENGTH_MS = 180;
 constexpr uint32_t DISPLAY_REFRESH_MS = 500;
 constexpr uint32_t RTC_CHECK_MS = 1000;
 constexpr uint32_t LED_TEST_STEP_MS = 200;
-constexpr uint32_t BUZZER_TEST_LENGTH_MS = 1000;
-constexpr uint16_t PASSIVE_TONE_HZ = 2200;
 
 RTC_DS3231 rtc;
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
-reminder::SwitchDebouncer switchDebouncer;
+reminder::DemoFlow demo;
 reminder::State state = reminder::State::Error;
 uint8_t oledAddress = 0;
 bool oledReady = false;
 bool rtcPresent = false;
 bool rtcTimeSet = false;
+bool rtcValidNow = false;
 bool storageReady = false;
 bool acknowledgedToday = false;
-bool demoAlarm = false;
-bool alarmLedOn = false;
-bool buzzerOn = false;
+bool storageFault = false;
+bool demoLedOn = false;
+bool realLedOn = false;
 bool ledTestRunning = false;
 bool ledTestOn = false;
-bool buzzerTestRunning = false;
-bool buzzerPulseRunning = false;
-bool storageFault = false;
 uint8_t ledTestTransitions = 0;
 uint32_t lastBlinkAt = 0;
-uint32_t lastBeepAt = 0;
 uint32_t lastRtcCheckAt = 0;
 uint32_t lastDisplayAt = 0;
 uint32_t lastLedTestAt = 0;
-uint32_t buzzerTestUntil = 0;
-uint32_t buzzerPulseUntil = 0;
 bool dateInitialized = false;
 reminder::DateTimeParts currentTime{};
 char currentDateKey[11] = {};
@@ -59,9 +49,16 @@ bool probeI2C(uint8_t address) {
   return Wire.endTransmission() == 0;
 }
 
-void setStatusLed(bool on) {
-  const bool pinHigh = STATUS_LED_ACTIVE_LOW ? !on : on;
-  digitalWrite(STATUS_LED_PIN, pinHigh ? HIGH : LOW);
+void selectOledBus() { Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN); }
+void selectRtcBus() { Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN); }
+
+void setBuiltinLed(bool on) {
+  const bool high = STATUS_LED_ACTIVE_LOW ? !on : on;
+  digitalWrite(STATUS_LED_PIN, high ? HIGH : LOW);
+}
+
+void setAlarmLed(bool on) {
+  digitalWrite(ALARM_LED_PIN, on ? HIGH : LOW);
 }
 
 const char *stateName(reminder::State value) {
@@ -73,16 +70,17 @@ const char *stateName(reminder::State value) {
   }
 }
 
+const char *demoStateName(reminder::DemoState value) {
+  switch (value) {
+    case reminder::DemoState::Countdown: return "COUNTDOWN";
+    case reminder::DemoState::Alarm: return "ALARM";
+    case reminder::DemoState::Acknowledged: return "ACKNOWLEDGED";
+    default: return "IDLE";
+  }
+}
+
 void formatDateKey(const reminder::DateTimeParts &t, char *out, size_t size) {
   snprintf(out, size, "%04d-%02d-%02d", t.year, t.month, t.day);
-}
-
-void selectOledBus() {
-  Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
-}
-
-void selectRtcBus() {
-  Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN);
 }
 
 reminder::DateTimeParts fromRtc(const DateTime &dt) {
@@ -95,7 +93,6 @@ bool readAckDate(char *out, size_t size) {
   if (!storageReady) return false;
   File file = LittleFS.open("/ack.txt", "r");
   if (!file) {
-    // A missing record means no acknowledgement has been stored yet.
     if (!LittleFS.exists("/ack.txt")) {
       out[0] = '\0';
       return true;
@@ -130,6 +127,7 @@ bool persistAckDate(const char *date) {
 
 bool refreshRtc(bool report) {
   selectRtcBus();
+  rtcValidNow = false;
   if (!rtcPresent || !probeI2C(RTC_ADDRESS)) {
     state = reminder::State::Error;
     if (report) Serial.println(F("ERROR: DS3231 did not acknowledge at 0x68."));
@@ -138,17 +136,17 @@ bool refreshRtc(bool report) {
   if (rtc.lostPower()) {
     rtcTimeSet = false;
     state = reminder::State::Error;
-    if (report) Serial.println(F("ERROR: RTC lost power; set its local time with SET_TIME."));
+    if (report) Serial.println(F("ERROR: RTC lost power; set local time with SET_TIME."));
     return false;
   }
   rtcTimeSet = true;
-  const DateTime now = rtc.now();
-  currentTime = fromRtc(now);
+  currentTime = fromRtc(rtc.now());
   if (!reminder::validDateTime(currentTime)) {
     state = reminder::State::Error;
-    if (report) Serial.println(F("ERROR: RTC returned an invalid date/time; use SET_TIME."));
+    if (report) Serial.println(F("ERROR: RTC returned invalid date/time; use SET_TIME."));
     return false;
   }
+  rtcValidNow = true;
   char newDate[11];
   formatDateKey(currentTime, newDate, sizeof(newDate));
   if (!dateInitialized || strcmp(newDate, currentDateKey) != 0) {
@@ -177,76 +175,75 @@ void drawCheckMark(int x, int y) {
   display.drawLine(x + 4, y + 10, x + 12, y + 1, SSD1306_WHITE);
 }
 
+void renderDemoDisplay() {
+  const reminder::DemoState demoState = demo.state();
+  display.setCursor(0, 0);
+  display.setTextSize(2);
+  display.println(F("Medicine"));
+  display.setTextSize(1);
+  display.setCursor(0, 25);
+  if (demoState == reminder::DemoState::Countdown) {
+    display.println(F("Time: 8:00 AM"));
+    display.setCursor(0, 48);
+    display.printf("Alarm in %u sec", demo.remainingSeconds(millis()));
+  } else if (demoState == reminder::DemoState::Alarm) {
+    display.println(F("Time: 8:00 AM"));
+    display.setCursor(0, 43);
+    display.println(F("TAKE MEDICINE"));
+    display.setCursor(0, 55);
+    display.println(F("Send ACKNOWLEDGE"));
+  } else if (demoState == reminder::DemoState::Acknowledged) {
+    display.setTextSize(2);
+    display.setCursor(0, 34);
+    display.println(F("Taken"));
+    drawCheckMark(77, 35);
+  }
+}
+
 void renderDisplay() {
   if (!oledReady) return;
   selectOledBus();
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
-  display.setTextSize(1);
-  display.setCursor(0, 0);
-  display.println(F("SMART MEDICINE"));
-  display.drawLine(0, 11, 127, 11, SSD1306_WHITE);
-  display.setTextSize(2);
-  display.setCursor(0, 17);
-  display.print(F("Time "));
-  if (currentTime.hour < 10) display.print('0');
-  display.print(currentTime.hour);
-  display.print(':');
-  if (currentTime.minute < 10) display.print('0');
-  display.print(currentTime.minute);
-
-  display.setTextSize(1);
-  display.setCursor(0, 43);
-  if (demoAlarm) {
-    display.println(F("DEMO ALARM - TEST"));
-    display.setCursor(0, 55);
-    display.println(F("Switch to stop demo"));
-  } else if (state == reminder::State::Error) {
-    display.println(storageFault ? F("STORAGE ERROR") : F("RTC / TIME ERROR"));
-    display.setCursor(0, 55);
-    display.println(storageFault ? F("Alert needs save") : F("Use SET_TIME"));
-  } else if (state == reminder::State::Alarm) {
-    display.println(F("TAKE MEDICINE NOW"));
-    display.setCursor(0, 55);
-    display.println(F("Press switch"));
-  } else if (state == reminder::State::Acknowledged) {
-    display.println(F("Medicine Taken"));
-    drawCheckMark(91, 40);
+  if (demo.state() != reminder::DemoState::Idle) {
+    renderDemoDisplay();
   } else {
-    display.println(F("Next dose 08:00"));
-    display.setCursor(0, 55);
-    display.println(F("Waiting"));
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.println(F("SMART MEDICINE"));
+    display.drawLine(0, 11, 127, 11, SSD1306_WHITE);
+    display.setTextSize(2);
+    display.setCursor(0, 17);
+    display.print(F("Time "));
+    if (currentTime.hour < 10) display.print('0');
+    display.print(currentTime.hour);
+    display.print(':');
+    if (currentTime.minute < 10) display.print('0');
+    display.print(currentTime.minute);
+    display.setTextSize(1);
+    display.setCursor(0, 43);
+    if (state == reminder::State::Error) {
+      display.println(storageFault ? F("STORAGE ERROR") : F("RTC / TIME ERROR"));
+      display.setCursor(0, 55);
+      display.println(storageFault ? F("Alert needs save") : F("Use SET_TIME"));
+    } else if (state == reminder::State::Alarm) {
+      display.println(F("TAKE MEDICINE NOW"));
+      display.setCursor(0, 55);
+      display.println(F("Send ACKNOWLEDGE"));
+    } else if (state == reminder::State::Acknowledged) {
+      display.println(F("Medicine Taken"));
+      drawCheckMark(91, 40);
+    } else {
+      display.println(F("Next dose 08:00"));
+      display.setCursor(0, 55);
+      display.println(F("Waiting"));
+    }
   }
   display.display();
 }
 
-void stopBuzzer() {
-  if constexpr (BUZZER_MODE == BuzzerMode::Passive) noTone(BUZZER_PIN);
-  if constexpr (BUZZER_MODE == BuzzerMode::Active) digitalWrite(BUZZER_PIN, LOW);
-  buzzerOn = false;
-}
-
-void setBuzzer(bool on) {
-  if constexpr (BUZZER_MODE == BuzzerMode::Disabled) {
-    (void)on;
-  } else if constexpr (BUZZER_MODE == BuzzerMode::Passive) {
-    if (on) tone(BUZZER_PIN, PASSIVE_TONE_HZ);
-    else noTone(BUZZER_PIN);
-    buzzerOn = on;
-  } else {
-    digitalWrite(BUZZER_PIN, on ? HIGH : LOW);
-    buzzerOn = on;
-  }
-}
-
-void stopAlarmIndicators() {
-  setStatusLed(false);
-  alarmLedOn = false;
-  stopBuzzer();
-}
-
 void acknowledgeReminder() {
-  const bool due = reminder::dueAtOrAfter(currentTime, ALARM_HOUR, ALARM_MINUTE);
+  const bool due = rtcValidNow && reminder::dueAtOrAfter(currentTime, ALARM_HOUR, ALARM_MINUTE);
   if (!reminder::mayAcknowledge(state, due)) return;
   if (!persistAckDate(currentDateKey)) {
     storageFault = true;
@@ -259,59 +256,54 @@ void acknowledgeReminder() {
   storageFault = false;
   acknowledgedToday = true;
   state = reminder::State::Acknowledged;
-  demoAlarm = false;
-  stopAlarmIndicators();
-  setStatusLed(true);
+  setAlarmLed(false);
+  setBuiltinLed(true);
   Serial.println(F("Acknowledged and saved."));
   renderDisplay();
 }
 
-void scanI2C() {
-  const uint8_t sdaPins[] = {OLED_SDA_PIN, RTC_SDA_PIN};
-  const uint8_t sclPins[] = {OLED_SCL_PIN, RTC_SCL_PIN};
-  const char *labels[] = {"OLED bus D2/D1", "RTC bus D7/D5"};
-  for (uint8_t bus = 0; bus < 2; ++bus) {
-    Wire.begin(sdaPins[bus], sclPins[bus]);
-    Serial.printf("I2C scan (%s):\n", labels[bus]);
-    uint8_t count = 0;
-    for (uint8_t address = 1; address < 127; ++address) {
-      if (probeI2C(address)) {
-        Serial.print(F("  0x"));
-        if (address < 16) Serial.print('0');
-        Serial.println(address, HEX);
-        ++count;
-      }
-      yield();
+void scanBus(uint8_t sda, uint8_t scl, const char *label) {
+  Wire.begin(sda, scl);
+  Serial.printf("I2C scan (%s):\n", label);
+  uint8_t count = 0;
+  for (uint8_t address = 1; address < 127; ++address) {
+    if (probeI2C(address)) {
+      Serial.printf("  0x%02X\n", address);
+      ++count;
     }
-    if (!count) Serial.println(F("  no devices found"));
+    yield();
   }
+  if (!count) Serial.println(F("  no devices found"));
+}
+
+void scanI2C() {
+  scanBus(OLED_SDA_PIN, OLED_SCL_PIN, "OLED bus D2/D1");
+  scanBus(RTC_SDA_PIN, RTC_SCL_PIN, "RTC bus D7/D5");
 }
 
 void printStatus() {
-  Serial.print(F("State: "));
-  Serial.println(stateName(state));
+  Serial.printf("State: %s\n", stateName(state));
   Serial.print(F("RTC: "));
-  if (rtcPresent && reminder::validDateTime(currentTime)) {
+  if (rtcValidNow) {
     Serial.printf("%04d-%02d-%02d %02d:%02d:%02d\n", currentTime.year,
         currentTime.month, currentTime.day, currentTime.hour,
         currentTime.minute, currentTime.second);
   } else Serial.println(F("unavailable or invalid"));
   Serial.printf("RTC time valid and set: %s\n", rtcTimeSet ? "yes" : "no");
-  Serial.printf("RTC address 0x68: %s\n", rtcPresent ? "present" : "missing");
+  Serial.printf("RTC 0x68: %s\n", rtcPresent ? "present" : "missing");
   Serial.printf("OLED: %s", oledReady ? "present at " : "missing");
   if (oledReady) Serial.printf("0x%02X\n", oledAddress);
   else Serial.println();
   Serial.printf("Acknowledged today: %s\n", acknowledgedToday ? "yes" : "no");
   Serial.printf("Saved acknowledgement date: %s\n", acknowledgedDate[0] ? acknowledgedDate : "none");
   Serial.printf("LittleFS: %s\n", storageReady ? "ready" : "error");
-  Serial.printf("Acknowledgement storage fault: %s\n", storageFault ? "yes" : "no");
-  Serial.printf("Buzzer: %s\n", BUZZER_MODE == BuzzerMode::Disabled ? "disabled" :
-      BUZZER_MODE == BuzzerMode::Active ? "active" : "passive");
+  Serial.printf("Demo: %s\n", demoStateName(demo.state()));
+  Serial.println(F("Buzzer: disabled; no GPIO assigned"));
 }
 
 void printHelp() {
   Serial.println(F("Commands: HELP, STATUS, SCAN, SET_TIME YYYY-MM-DD HH:MM:SS,"));
-  Serial.println(F("          ACKNOWLEDGE, TEST_LED, TEST_ALARM, STOP_TEST, TEST_BUZZER"));
+  Serial.println(F("          ACKNOWLEDGE, DEMO, RESET_DEMO, EXIT_DEMO, TEST_LED"));
 }
 
 bool parseAndSetTime(char *command) {
@@ -344,35 +336,43 @@ void processCommand(char *line) {
   else if (!strcmp(line, "STATUS")) { refreshRtc(false); printStatus(); }
   else if (!strcmp(line, "SCAN")) scanI2C();
   else if (!strncmp(line, "SET_TIME ", 9)) parseAndSetTime(line);
-  else if (!strcmp(line, "TEST_LED")) {
+  else if (!strcmp(line, "DEMO") || !strcmp(line, "RESET_DEMO")) {
+    demo.start(millis());
+    demoLedOn = false;
+    setAlarmLed(false);
+    setBuiltinLed(false);
+    Serial.println(F("Demo started: Medicine / Time: 8:00 AM; alarm begins in 5 seconds."));
+    renderDisplay();
+  } else if (!strcmp(line, "EXIT_DEMO")) {
+    demo.reset();
+    demoLedOn = false;
+    setAlarmLed(false);
+    setBuiltinLed(state == reminder::State::Acknowledged);
+    Serial.println(F("Demo ended; live reminder state restored."));
+    renderDisplay();
+  } else if (!strcmp(line, "ACKNOWLEDGE")) {
+    if (demo.state() == reminder::DemoState::Alarm) {
+      demo.acknowledge();
+      demoLedOn = false;
+      setAlarmLed(false);
+      setBuiltinLed(true);
+      Serial.println(F("Demo acknowledged; real RTC and medication history unchanged."));
+      renderDisplay();
+    } else if (demo.state() == reminder::DemoState::Countdown) {
+      Serial.println(F("Demo countdown is running; wait for its alarm."));
+    } else if (demo.state() == reminder::DemoState::Acknowledged) {
+      Serial.println(F("Demo already acknowledged; use RESET_DEMO to repeat."));
+    } else {
+      refreshRtc(false);
+      if (state == reminder::State::Alarm) acknowledgeReminder();
+      else Serial.println(F("No active demo or due reminder to acknowledge."));
+    }
+  } else if (!strcmp(line, "TEST_LED")) {
     ledTestRunning = true;
     ledTestOn = false;
     ledTestTransitions = 0;
     lastLedTestAt = millis();
-    Serial.println(F("LED test started."));
-  } else if (!strcmp(line, "TEST_ALARM")) {
-    demoAlarm = true;
-    ledTestRunning = false;
-    Serial.println(F("Demo alarm active; send STOP_TEST to stop without acknowledging."));
-    renderDisplay();
-  } else if (!strcmp(line, "STOP_TEST")) {
-    demoAlarm = false;
-    stopAlarmIndicators();
-    Serial.println(F("Demo alarm stopped; reminder history unchanged."));
-    renderDisplay();
-  } else if (!strcmp(line, "ACKNOWLEDGE")) {
-    refreshRtc(false);
-    if (state == reminder::State::Alarm) acknowledgeReminder();
-    else Serial.println(F("No due reminder to acknowledge."));
-  } else if (!strcmp(line, "TEST_BUZZER")) {
-    if (BUZZER_MODE == BuzzerMode::Disabled) {
-      Serial.println(F("Buzzer disabled. Verify hardware and enable mode in include/config.h first."));
-    } else {
-      buzzerTestRunning = true;
-      buzzerTestUntil = millis() + BUZZER_TEST_LENGTH_MS;
-      setBuzzer(true);
-      Serial.println(F("Buzzer test started for 1 second."));
-    }
+    Serial.println(F("Built-in LED test started."));
   } else Serial.println(F("Unknown command. Send HELP."));
 }
 
@@ -411,94 +411,85 @@ void initializeStorage() {
   storageReady = LittleFS.begin();
   if (!storageReady) {
     storageFault = true;
-    Serial.println(F("ERROR: LittleFS mount failed; acknowledgements cannot be made persistent."));
+    Serial.println(F("ERROR: LittleFS mount failed; acknowledgements cannot persist."));
   }
+}
+
+void updateDemo(uint32_t now) {
+  if (demo.update(now)) {
+    Serial.println(F("Demo alarm active. Send ACKNOWLEDGE to finish."));
+    renderDisplay();
+  }
+}
+
+void updateLedTest(uint32_t now) {
+  if (!ledTestRunning || !reminder::elapsed(now, lastLedTestAt, LED_TEST_STEP_MS)) return;
+  lastLedTestAt = now;
+  ledTestOn = !ledTestOn;
+  setBuiltinLed(ledTestOn);
+  if (++ledTestTransitions >= 10) {
+    ledTestRunning = false;
+    setBuiltinLed(state == reminder::State::Acknowledged);
+    Serial.println(F("Built-in LED test finished."));
+  }
+}
+
+void updateAlarmLeds(uint32_t now) {
+  const reminder::DemoState demoState = demo.state();
+  if (demoState != reminder::DemoState::Idle) {
+    if (demoState == reminder::DemoState::Alarm &&
+        reminder::elapsed(now, lastBlinkAt, BLINK_MS)) {
+      lastBlinkAt = now;
+      demoLedOn = !demoLedOn;
+      setAlarmLed(demoLedOn);
+    } else if (demoState != reminder::DemoState::Alarm) {
+      demoLedOn = false;
+      setAlarmLed(false);
+    }
+    if (!ledTestRunning) setBuiltinLed(demoState == reminder::DemoState::Acknowledged);
+    return;  // Demo owns indicators but never changes real acknowledgement state.
+  }
+
+  const bool alarmDue = state == reminder::State::Alarm ||
+      (storageFault && rtcValidNow &&
+       reminder::dueAtOrAfter(currentTime, ALARM_HOUR, ALARM_MINUTE) && !acknowledgedToday);
+  if (alarmDue && reminder::elapsed(now, lastBlinkAt, BLINK_MS)) {
+    lastBlinkAt = now;
+    realLedOn = !realLedOn;
+    setAlarmLed(realLedOn);
+  } else if (!alarmDue) {
+    realLedOn = false;
+    setAlarmLed(false);
+  }
+  if (!ledTestRunning) setBuiltinLed(state == reminder::State::Acknowledged);
 }
 
 void setup() {
   Serial.begin(115200);
   pinMode(STATUS_LED_PIN, OUTPUT);
-  setStatusLed(false);
-  if (ACK_SWITCH_ENABLED) pinMode(ACK_SWITCH_PIN, INPUT_PULLUP);
-  pinMode(BUZZER_PIN, OUTPUT);
-  stopBuzzer();
-  if (ACK_SWITCH_ENABLED)
-    switchDebouncer.begin(digitalRead(ACK_SWITCH_PIN) == HIGH, millis(), DEBOUNCE_MS);
+  pinMode(ALARM_LED_PIN, OUTPUT);
+  setBuiltinLed(false);
+  setAlarmLed(false);
   initializeI2CDevices();
   initializeStorage();
   if (rtcPresent) refreshRtc(true);
   else state = reminder::State::Error;
-  setStatusLed(state == reminder::State::Acknowledged);
+  setBuiltinLed(state == reminder::State::Acknowledged);
   renderDisplay();
-  Serial.println(F("Medicine reminder ready. Local RTC schedule: 08:00."));
+  Serial.println(F("Medicine reminder ready. Daily schedule: 08:00 local RTC time."));
   printHelp();
-}
-
-void updateTestModes(uint32_t now) {
-  if (ledTestRunning && reminder::elapsed(now, lastLedTestAt, LED_TEST_STEP_MS)) {
-    lastLedTestAt = now;
-    ledTestOn = !ledTestOn;
-    setStatusLed(ledTestOn);
-    if (++ledTestTransitions >= 10) {
-      ledTestRunning = false;
-      setStatusLed(state == reminder::State::Acknowledged);
-      Serial.println(F("LED test finished."));
-    }
-  }
-  if (buzzerTestRunning && static_cast<int32_t>(now - buzzerTestUntil) >= 0) {
-    buzzerTestRunning = false;
-    stopBuzzer();
-    Serial.println(F("Buzzer test finished."));
-  }
-  if (buzzerPulseRunning && static_cast<int32_t>(now - buzzerPulseUntil) >= 0) {
-    buzzerPulseRunning = false;
-    if (!buzzerTestRunning) stopBuzzer();
-  }
-}
-
-void updateReminderOutputs(uint32_t now) {
-  const bool realAlarm = state == reminder::State::Alarm ||
-                         (storageFault && reminder::dueAtOrAfter(currentTime, ALARM_HOUR, ALARM_MINUTE) && !acknowledgedToday);
-  if (demoAlarm || realAlarm) {
-    if (reminder::elapsed(now, lastBlinkAt, BLINK_MS)) {
-      lastBlinkAt = now;
-      alarmLedOn = !alarmLedOn;
-      if (!ledTestRunning) setStatusLed(alarmLedOn);
-    }
-    if (BUZZER_MODE != BuzzerMode::Disabled && reminder::elapsed(now, lastBeepAt, BEEP_PERIOD_MS)) {
-      lastBeepAt = now;
-      setBuzzer(true);
-      // Buzzer pulse end is handled below without blocking.
-      buzzerPulseUntil = now + BEEP_LENGTH_MS;
-      buzzerPulseRunning = true;
-    }
-  } else {
-    alarmLedOn = false;
-    if (!ledTestRunning) setStatusLed(state == reminder::State::Acknowledged);
-    if (!buzzerTestRunning) stopBuzzer();
-  }
 }
 
 void loop() {
   pollSerial();
   const uint32_t now = millis();
-  updateTestModes(now);
-
+  updateDemo(now);
+  updateLedTest(now);
   if (reminder::elapsed(now, lastRtcCheckAt, RTC_CHECK_MS)) {
     lastRtcCheckAt = now;
     refreshRtc(false);
   }
-
-  if (ACK_SWITCH_ENABLED && switchDebouncer.update(digitalRead(ACK_SWITCH_PIN) == HIGH, now)) {
-    if (demoAlarm) {
-      demoAlarm = false;
-      stopAlarmIndicators();
-      Serial.println(F("Demo alarm stopped; reminder history unchanged."));
-      renderDisplay();
-    } else if (state == reminder::State::Alarm) acknowledgeReminder();
-  }
-
-  updateReminderOutputs(now);
+  updateAlarmLeds(now);
   if (reminder::elapsed(now, lastDisplayAt, DISPLAY_REFRESH_MS)) {
     lastDisplayAt = now;
     renderDisplay();

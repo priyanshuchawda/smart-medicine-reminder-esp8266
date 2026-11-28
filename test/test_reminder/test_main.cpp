@@ -24,27 +24,28 @@ static void testDateRolloverAndRestartRecovery() {
   assert(reminder::deriveState(true, true, true, true) == reminder::State::Acknowledged);
 }
 
-static void testSwitchDebounceAndFreshPress() {
-  reminder::SwitchDebouncer sw;
-  sw.begin(true, 0, 35);
-  assert(!sw.update(false, 1));
-  assert(!sw.update(false, 34));
-  assert(sw.update(false, 36));
-  assert(!sw.update(false, 100));
-  assert(!sw.update(true, 101));
-  assert(!sw.update(true, 137));
-  assert(!sw.update(false, 140));
-  assert(sw.update(false, 176));
+static void testDemoCountdownAcknowledgeReset() {
+  reminder::DemoFlow demo;
+  demo.start(100);
+  assert(demo.state() == reminder::DemoState::Countdown);
+  assert(demo.remainingSeconds(100) == 5);
+  assert(!demo.update(5099));
+  assert(demo.remainingSeconds(5099) == 1);
+  assert(demo.update(5100));
+  assert(demo.state() == reminder::DemoState::Alarm);
+  assert(demo.acknowledge());
+  assert(demo.state() == reminder::DemoState::Acknowledged);
+  demo.reset();
+  assert(demo.state() == reminder::DemoState::Idle);
 }
 
-static void testHeldAtStartupDoesNotAcknowledge() {
-  reminder::SwitchDebouncer sw;
-  sw.begin(false, 0, 35);
-  assert(!sw.update(false, 100));
-  assert(!sw.update(true, 101));
-  assert(!sw.update(true, 137));
-  assert(!sw.update(false, 140));
-  assert(sw.update(false, 176));
+static void testDemoCountdownMillisRollover() {
+  reminder::DemoFlow demo;
+  const uint32_t start = UINT32_MAX - 1000U;
+  demo.start(start);
+  assert(!demo.update(3998U));
+  assert(demo.update(3999U));
+  assert(demo.state() == reminder::DemoState::Alarm);
 }
 
 static void testPersistenceFailureIsError() {
@@ -69,8 +70,8 @@ static void testMillisRollover() {
 int main() {
   testDailySchedule();
   testDateRolloverAndRestartRecovery();
-  testSwitchDebounceAndFreshPress();
-  testHeldAtStartupDoesNotAcknowledge();
+  testDemoCountdownAcknowledgeReset();
+  testDemoCountdownMillisRollover();
   testPersistenceFailureIsError();
   testInvalidRtcAndCalendar();
   testMillisRollover();
