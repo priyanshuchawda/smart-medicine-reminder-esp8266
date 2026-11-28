@@ -29,6 +29,7 @@ bool acknowledgedToday = false;
 bool storageFault = false;
 bool demoLedOn = false;
 bool realLedOn = false;
+bool ackLedOn = false;
 bool ledTestRunning = false;
 bool ledTestOn = false;
 uint8_t ledTestTransitions = 0;
@@ -58,7 +59,14 @@ void setBuiltinLed(bool on) {
 }
 
 void setAlarmLed(bool on) {
-  digitalWrite(ALARM_LED_PIN, on ? HIGH : LOW);
+  // Shared resistor: the two external LEDs must never conduct simultaneously.
+  digitalWrite(ALARM_LED_PIN, on && !ackLedOn ? HIGH : LOW);
+}
+
+void setAckLed(bool on) {
+  ackLedOn = on;
+  digitalWrite(ACK_LED_PIN, on ? HIGH : LOW);
+  if (on) digitalWrite(ALARM_LED_PIN, LOW);
 }
 
 const char *stateName(reminder::State value) {
@@ -257,6 +265,7 @@ void acknowledgeReminder() {
   acknowledgedToday = true;
   state = reminder::State::Acknowledged;
   setAlarmLed(false);
+  setAckLed(true);
   setBuiltinLed(true);
   Serial.println(F("Acknowledged and saved."));
   renderDisplay();
@@ -340,6 +349,7 @@ void processCommand(char *line) {
     demo.start(millis());
     demoLedOn = false;
     setAlarmLed(false);
+    setAckLed(false);
     setBuiltinLed(false);
     Serial.println(F("Demo started: Medicine / Time: 8:00 AM; alarm begins in 5 seconds."));
     renderDisplay();
@@ -347,6 +357,7 @@ void processCommand(char *line) {
     demo.reset();
     demoLedOn = false;
     setAlarmLed(false);
+    setAckLed(false);
     setBuiltinLed(state == reminder::State::Acknowledged);
     Serial.println(F("Demo ended; live reminder state restored."));
     renderDisplay();
@@ -355,6 +366,7 @@ void processCommand(char *line) {
       demo.acknowledge();
       demoLedOn = false;
       setAlarmLed(false);
+      setAckLed(true);
       setBuiltinLed(true);
       Serial.println(F("Demo acknowledged; real RTC and medication history unchanged."));
       renderDisplay();
@@ -369,10 +381,11 @@ void processCommand(char *line) {
     }
   } else if (!strcmp(line, "TEST_LED")) {
     ledTestRunning = true;
-    ledTestOn = false;
     ledTestTransitions = 0;
     lastLedTestAt = millis();
-    Serial.println(F("Built-in LED test started."));
+    setAlarmLed(false);
+    setAckLed(false);
+    Serial.println(F("External LED test started: alternates D6 red and D0 green."));
   } else Serial.println(F("Unknown command. Send HELP."));
 }
 
@@ -423,14 +436,19 @@ void updateDemo(uint32_t now) {
 }
 
 void updateLedTest(uint32_t now) {
-  if (!ledTestRunning || !reminder::elapsed(now, lastLedTestAt, LED_TEST_STEP_MS)) return;
+  if (!ledTestRunning || !reminder::elapsed(now, lastLedTestAt, 1000)) return;
   lastLedTestAt = now;
-  ledTestOn = !ledTestOn;
-  setBuiltinLed(ledTestOn);
+  const uint8_t phase = ledTestTransitions % 4;
+  setAlarmLed(phase < 2);
+  setAckLed(phase >= 2);
   if (++ledTestTransitions >= 10) {
     ledTestRunning = false;
+    setAlarmLed(false);
+    setAckLed(false);
     setBuiltinLed(state == reminder::State::Acknowledged);
-    Serial.println(F("Built-in LED test finished."));
+    Serial.println(F("External LED test finished."));
+  } else {
+    Serial.println((phase < 2) ? F("LED test: D6 RED") : F("LED test: D0 GREEN"));
   }
 }
 
@@ -445,6 +463,7 @@ void updateAlarmLeds(uint32_t now) {
     } else if (demoState != reminder::DemoState::Alarm) {
       demoLedOn = false;
       setAlarmLed(false);
+      setAckLed(demoState == reminder::DemoState::Acknowledged);
     }
     if (!ledTestRunning) setBuiltinLed(demoState == reminder::DemoState::Acknowledged);
     return;  // Demo owns indicators but never changes real acknowledgement state.
@@ -462,14 +481,17 @@ void updateAlarmLeds(uint32_t now) {
     setAlarmLed(false);
   }
   if (!ledTestRunning) setBuiltinLed(state == reminder::State::Acknowledged);
+  setAckLed(state == reminder::State::Acknowledged);
 }
 
 void setup() {
   Serial.begin(115200);
   pinMode(STATUS_LED_PIN, OUTPUT);
   pinMode(ALARM_LED_PIN, OUTPUT);
+  pinMode(ACK_LED_PIN, OUTPUT);
   setBuiltinLed(false);
   setAlarmLed(false);
+  setAckLed(false);
   initializeI2CDevices();
   initializeStorage();
   if (rtcPresent) refreshRtc(true);

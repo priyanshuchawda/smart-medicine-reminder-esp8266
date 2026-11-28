@@ -1,4 +1,4 @@
-# Current wiring: OLED, RTC, red LED
+# Current wiring: OLED, RTC, red and green LEDs
 
 Preserve the working connections already in place. Disconnect USB power before
 adding the red LED.
@@ -11,31 +11,37 @@ adding the red LED.
 | D2 / GPIO4 | OLED SDA |
 | D5 / GPIO14 | DS3231 SCL |
 | D7 / GPIO13 | DS3231 SDA |
-| D6 / GPIO12 | Red LED anode through 220 ohm resistor |
+| D6 / GPIO12 | Red LED anode |
+| D0 / GPIO16 | Green LED anode |
+| LED cathodes | Join together, then through the single 220 ohm resistor to GND |
 | Built-in LED | No external wire; confirmation indicator |
 
 The OLED and RTC use separate I2C pin pairs. Firmware selects the appropriate
 pair before communicating with each device. Keep their existing wiring and
 power connections unchanged.
 
-## Red LED on breadboard
+## Red and green LEDs with one shared resistor
 
 The user's row placement is:
 
 | Item | Breadboard position |
 |---|---|
 | D6 jumper wire | A10 |
-| 220 ohm resistor first leg | B10 |
-| 220 ohm resistor second leg | B15 |
-| Red LED long leg (anode) | C15 |
-| Red LED short leg (cathode) | C20 |
-| ESP8266 G jumper | A20 |
+| D6 jumper | A10 |
+| Red LED long leg (anode) | same row as D6 (through a short jumper if needed) |
+| D0 jumper | separate row to green LED long leg (anode) |
+| Red and green short legs (cathodes) | join in one common row |
+| 220 ohm resistor first leg | common-cathode row |
+| 220 ohm resistor second leg | GND rail |
+| ESP8266 G jumper | GND rail |
 
-On a standard breadboard, A-E holes in the same numbered row are connected:
-D6 at A10 connects to the resistor at B10, and the resistor at B15 connects
-to the LED anode at C15. The short LED leg returns to GND at row 20. Confirm
-your breadboard's row layout before powering it. The 220 ohm resistor must be
-in series with the LED.
+Each LED anode connects to its own GPIO output. Join both short legs together,
+then connect that common cathode point through the 220 ohm resistor to GND.
+Firmware drives only one external LED at a time: D6 red blinks during an alarm;
+D0 green lights after acknowledgement. Do not use the LEDs together with this
+shared resistor. For independent simultaneous lighting, each LED needs its own
+series resistor. Confirm breadboard row connections and LED polarity before
+powering.
 
 ## Buzzer and switch
 
