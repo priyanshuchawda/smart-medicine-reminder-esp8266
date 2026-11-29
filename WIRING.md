@@ -1,66 +1,114 @@
-# Two-button wiring (new firmware)
+# Hardware assembly and wiring
 
-Disconnect USB before moving wires. The new firmware puts the OLED and DS3231
-on one shared I2C bus and uses the former RTC pins for two buttons. Do not run
-this wiring with the old firmware, or the RTC will not be found.
+This is the final two-button breadboard configuration. It replaces the earlier separate I²C buses and single shared LED resistor. Both installed LED resistors are **220 Ω**.
 
-| NodeMCU pin | Connect to |
+Disconnect USB before moving any wires. Use the printed NodeMCU pin labels, not the physical position in a generic board photo.
+
+## 1. Electrical connections
+
+| Component pin | NodeMCU connection |
 |---|---|
-| 3V3 | OLED VDD and DS3231 VCC |
-| GND | OLED GND, DS3231 GND, both button return contacts, LED resistor returns |
-| D1 / GPIO5 | OLED SCK/SCL and DS3231 SCL |
-| D2 / GPIO4 | OLED SDA and DS3231 SDA |
-| D5 / GPIO14 | SET / OK button, other button contact to GND |
-| D7 / GPIO13 | CHANGE / + button, other button contact to GND |
-| D6 / GPIO12 | Red alarm LED anode through its own 220-330 ohm resistor |
-| D0 / GPIO16 | Green confirmation LED anode through its own 220-330 ohm resistor |
-| LED cathodes | Each LED short leg to GND (each has its own series resistor) |
+| OLED GND | G / common ground |
+| OLED VDD | 3V (3.3 V) |
+| OLED SCK | D1 (GPIO5) |
+| OLED SDA | D2 (GPIO4) |
+| RTC GND | G / common ground |
+| RTC VCC | 3V (3.3 V) |
+| RTC SCL | D1 (GPIO5) |
+| RTC SDA | D2 (GPIO4) |
+| RTC SQW, 32K | Not connected |
+| SET button contact 1 | D5 (GPIO14) |
+| SET button contact 2 | G |
+| CHANGE button contact 1 | D7 (GPIO13) |
+| CHANGE button contact 2 | G |
+| Red LED anode (long leg) | D6 (GPIO12) through its own 220 Ω resistor |
+| Red LED cathode (short leg) | G |
+| Green LED anode (long leg) | D0 (GPIO16) through its own 220 Ω resistor |
+| Green LED cathode (short leg) | G |
 
-Both buttons use `INPUT_PULLUP`; pressing connects the input to GND. For a
-four-leg tactile button, use legs on opposite sides of the internal contact
-pair. Verify with continuity mode if unsure. Do not connect a button to 3V3.
+Leave external connections to D3, D4, D8, RX and TX unused. The onboard status LED requires no external wiring. The buzzer is not installed or assigned a GPIO.
 
-Each LED gets its own resistor in series: GPIO -> resistor -> LED long leg;
-LED short leg -> GND. Do not share one resistor between the LEDs. Use only
-220-330 ohm parts; the earlier red-red-orange-gold resistor is 22 kohm and is
-not suitable for an LED series resistor.
+```text
+D1 -----+----- OLED SCK
+        +----- RTC SCL
+D2 -----+----- OLED SDA
+        +----- RTC SDA
+3V -----+----- OLED VDD
+        +----- RTC VCC
 
-## Buttons
+D5 ----- [SET, normally open] -------- GND
+D7 ----- [CHANGE, normally open] ----- GND
+D6 ----- [220 ohm] ----- red LED ---- GND
+D0 ----- [220 ohm] ----- green LED -- GND
 
-- **Home:** short SET acknowledges a due reminder; hold SET 0.8 seconds to open
-  settings. Short CHANGE shows the information page; hold CHANGE returns home.
-- **Menu:** short SET selects; short CHANGE moves down; hold CHANGE moves up;
-  hold SET saves and exits. Hold both buttons for one second to cancel.
-- **Edit:** short SET advances to the next field; short CHANGE adds one. Hold
-  CHANGE to decrease repeatedly, accelerating while held. A brief both-button
-  gesture goes back one field or to the menu; hold both for one second to
-  discard all edits. Hold SET to save and exit.
-- Menu entries are Set Reminder, Set Clock, Set Date, Test Reminder, and Exit.
-- A 60-second idle timeout discards unsaved edits. The due red LED keeps
-  blinking while the menu is open; press both briefly to get back to the menu
-  and then home before acknowledging with SET.
-- Reminder time is stored in two CRC-checked LittleFS slots. Clock date/time is
-  stored by the DS3231. Editing only the reminder never writes the RTC clock.
-- Serial `SET_TIME YYYY-MM-DD HH:MM:SS` and `SET_REMINDER HH:MM` remain
-  available for setup and diagnostics.
-- Stable button gestures print on serial during hardware checks. `TEST_BOTH_LEDS`
-  lights both external LEDs for one second; each needs its own series resistor.
+OLED GND, RTC GND and all returns ------ ESP G
+```
 
-## Existing modules and safety
+Both I²C modules share the same clock and data lines. Expected addresses: OLED 0x3C (some modules use 0x3D) and RTC 0x68. An additional RTC EEPROM address may be present depending on the module.
 
-The OLED and DS3231 share D1/D2 because their I2C addresses differ (OLED
-`0x3C` or `0x3D`; RTC `0x68`). Keep both powered from 3V3 and common GND.
-Some ZS-042 RTC boards charge their backup cell. Never charge a non-rechargeable
-CR2032; remove the battery while testing if module compatibility is uncertain.
+## 2. Breadboard placement
 
-The buzzer stays disconnected and disabled until its voltage/current and type
-are confirmed. The built-in NodeMCU LED remains available as a secondary
-acknowledgement indicator.
+The following layout documents the assembly instructions used for this build. The button footprints were reported by the builder; the other coordinates are a reproducible reference layout, not independently inspected physical measurements. Alternative holes are fine if electrically equivalent.
 
-## Before applying power
+On a standard solderless breadboard, A–E in one numbered row are connected; F–J form a separate group. The centre gap separates the two groups. A power rail may be split; verify continuity and bridge segments only if needed.
 
-1. Disconnect USB.
-2. Move RTC SCL from D5 to D1 and RTC SDA from D7 to D2. Keep the OLED on D1/D2.
-3. Wire SET between D5 and GND; wire CHANGE between D7 and GND.
-4. Confirm each external LED has its own 220-330 ohm resistor in series.
-5. Reconnect USB and use `STATUS`; expect OLED `0x3C`/`0x3D` and RTC `0x68`.
+### Shared OLED/RTC connections
+
+| Row | Column A: ESP wire | Column B: OLED wire | Column C: RTC wire |
+|---:|---|---|---|
+| 1 | G | GND | GND |
+| 2 | 3V | VDD | VCC |
+| 3 | D1 | SCK | SCL |
+| 4 | D2 | SDA | SDA |
+
+Connect breadboard hole D1 (column D, row 1) to the negative rail. It is a ground junction, **not** NodeMCU signal D1. Use male-to-female jumpers for module headers and the breadboard as appropriate.
+
+### Push buttons
+
+| | SET | CHANGE |
+|---|---|---|
+| Button legs | E5, E6, F5, F6 | E10, E11, F10, F11 |
+| ESP signal jumper | ESP D5 → breadboard D5 | ESP D7 → breadboard D10 |
+| Return jumper | G6 → negative rail | G11 → negative rail |
+
+The buttons straddle the centre gap. Four-leg tactile switches have two internally connected pairs. Verify the selected contacts are open when released and closed when pressed. Both buttons use internal pull-ups; no external resistors or 3.3 V button connections are needed.
+
+### Red and green LED circuits
+
+| Connection | Red LED | Green LED |
+|---|---|---|
+| GPIO jumper | ESP D6 → A15 | ESP D0 → A23 |
+| Resistor leg 1 | B15 | B23 |
+| Resistor leg 2 | B18 | B26 |
+| LED long leg (+) | C18 | C26 |
+| LED short leg (−) | C19 | C27 |
+| Ground jumper | D19 → negative rail | D27 → negative rail |
+
+Each 220 Ω resistor is in series with its respective LED. Resistors have no polarity. For a four-band 220 Ω resistor, the colours are red, red, brown, gold (5% tolerance); red, red, orange, gold is 22 kΩ, not 220 Ω. A 330 Ω resistor is an acceptable alternative for a reproduction, but this build uses 220 Ω for both. Do not share one resistor or connect a bare LED directly to a GPIO.
+
+## 3. Power and safety checks
+
+- Power the ESP8266 from USB. Use its regulated 3.3 V output for the OLED and RTC; do not use VIN/5 V for these I²C connections.
+- Keep I²C pull-ups at 3.3 V or lower. All grounds must be common.
+- Check RTC module and coin-cell compatibility: some ZS-042 modules have a charging circuit. Never charge a non-rechargeable CR2032. Remove the cell for initial powered testing if compatibility is unknown.
+- Keep the buzzer disconnected until its voltage, current and driver requirements are verified.
+- Confirm neither LED has a bypass around its resistor. Check power-to-ground for unintended shorts before reconnecting USB.
+- If the OLED is absent but RTC appears, check OLED VDD, GND, SCK and SDA and test it alone if necessary.
+
+## 4. Button operation
+
+| Gesture | Behavior |
+|---|---|
+| Home: short SET | Acknowledge a due reminder |
+| Home: hold SET ~0.8 s | Open settings |
+| Home: short CHANGE | Toggle information page |
+| Home: hold CHANGE | Main page |
+| Menu: SET | Select |
+| Menu: CHANGE / hold CHANGE | Next / previous |
+| Editor: SET | Next field |
+| Editor: CHANGE / hold CHANGE | Increment / decrement with repeat |
+| Editor: both briefly | Back |
+| Settings: both held 1 s | Cancel drafts |
+| Settings: hold SET | Save and exit |
+
+Menu options: Set Reminder, Set Clock, Set Date, Test Reminder, Exit. Idle timeout: 60 seconds. See [README.md](README.md) for behavior when a real reminder becomes due and [docs/TESTING.md](docs/TESTING.md) for verification.
