@@ -448,6 +448,16 @@ void scanBus(uint8_t sda, uint8_t scl, const char *label) {
 
 void scanI2C() {
   scanBus(OLED_SDA_PIN, OLED_SCL_PIN, "shared OLED/RTC bus D2/D1");
+  selectOledBus();
+  oledAddress = probeI2C(OLED_ADDRESS_1) ? OLED_ADDRESS_1 :
+      (probeI2C(OLED_ADDRESS_2) ? OLED_ADDRESS_2 : 0);
+  oledReady = oledAddress && display.begin(SSD1306_SWITCHCAPVCC, oledAddress);
+  if (oledReady) {
+    Serial.printf("OLED initialized at 0x%02X.\n", oledAddress);
+    renderDisplay();
+  } else {
+    Serial.println(F("OLED address was not found or display initialization failed."));
+  }
 }
 
 void printStatus() {
