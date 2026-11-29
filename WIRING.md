@@ -27,15 +27,24 @@ not suitable for an LED series resistor.
 
 ## Buttons
 
-- Short SET press: acknowledge an active reminder.
-- Hold SET for at least 0.8 seconds: open settings.
-- In settings, CHANGE increments the displayed value; short SET advances to
-  the next field.
-- Fields: reminder hour, reminder minute, RTC year, month, day, hour, minute.
-- Hold SET for at least 0.8 seconds in settings to save and exit at any field.
-- Reminder time is stored in LittleFS. Clock date/time is stored by the DS3231.
+- **Home:** short SET acknowledges a due reminder; hold SET 0.8 seconds to open
+  settings. Short CHANGE shows the information page; hold CHANGE returns home.
+- **Menu:** short SET selects; short CHANGE moves down; hold CHANGE moves up;
+  hold SET saves and exits. Hold both buttons for one second to cancel.
+- **Edit:** short SET advances to the next field; short CHANGE adds one. Hold
+  CHANGE to decrease repeatedly, accelerating while held. A brief both-button
+  gesture goes back one field or to the menu; hold both for one second to
+  discard all edits. Hold SET to save and exit.
+- Menu entries are Set Reminder, Set Clock, Set Date, Test Reminder, and Exit.
+- A 60-second idle timeout discards unsaved edits. The due red LED keeps
+  blinking while the menu is open; press both briefly to get back to the menu
+  and then home before acknowledging with SET.
+- Reminder time is stored in two CRC-checked LittleFS slots. Clock date/time is
+  stored by the DS3231. Editing only the reminder never writes the RTC clock.
 - Serial `SET_TIME YYYY-MM-DD HH:MM:SS` and `SET_REMINDER HH:MM` remain
   available for setup and diagnostics.
+- Stable button gestures print on serial during hardware checks. `TEST_BOTH_LEDS`
+  lights both external LEDs for one second; each needs its own series resistor.
 
 ## Existing modules and safety
 
