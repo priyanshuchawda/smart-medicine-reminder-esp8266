@@ -50,6 +50,7 @@ settings menu.
 | `SET_TIME YYYY-MM-DD HH:MM:SS` | Set RTC local date/time |
 | `SET_REMINDER HH:MM` | Save daily reminder time (24-hour format) |
 | `ACKNOWLEDGE` | Acknowledge an active demo or due reminder |
+| `CLEAR_ACK` | Clear today's saved acknowledgement (for correcting a test press) |
 | `DEMO` | Start five-second demo countdown and alarm |
 | `RESET_DEMO` | Restart demo countdown |
 | `EXIT_DEMO` | Exit demo and return to live reminder |
@@ -58,6 +59,9 @@ settings menu.
 The on-device settings fields are reminder hour, reminder minute, clock year,
 clock month, clock day, clock hour, and clock minute. CHANGE increments the
 selected value. SET advances; holding SET saves and exits.
+
+Stable button presses and releases are also reported on serial as
+`BUTTON SET ...` and `BUTTON CHANGE ...` for wiring checks.
 
 ## Troubleshooting and safety
 

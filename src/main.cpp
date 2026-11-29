@@ -497,7 +497,8 @@ void printStatus() {
 void printHelp() {
   Serial.println(F("Commands: HELP, STATUS, SCAN, SET_TIME YYYY-MM-DD HH:MM:SS,"));
   Serial.println(F("          SET_REMINDER HH:MM, ACKNOWLEDGE, DEMO, RESET_DEMO,"));
-  Serial.println(F("          EXIT_DEMO, TEST_LED. Hold SET for on-device settings."));
+  Serial.println(F("          EXIT_DEMO, TEST_LED, CLEAR_ACK."));
+  Serial.println(F("Hold SET for on-device settings."));
 }
 
 bool parseAndSetTime(char *command) {
@@ -529,6 +530,20 @@ void processCommand(char *line) {
   if (!strcmp(line, "HELP")) printHelp();
   else if (!strcmp(line, "STATUS")) { refreshRtc(false); printStatus(); }
   else if (!strcmp(line, "SCAN")) scanI2C();
+  else if (!strcmp(line, "CLEAR_ACK")) {
+    const bool removed = !storageReady || !LittleFS.exists("/ack.txt") ||
+        LittleFS.remove("/ack.txt");
+    if (!storageReady || !removed) {
+      Serial.println(F("ERROR: could not clear saved acknowledgement."));
+    } else {
+      acknowledgedDate[0] = '\0';
+      acknowledgedToday = false;
+      dateInitialized = false;
+      refreshRtc(false);
+      Serial.println(F("Saved acknowledgement cleared; reminder recalculated."));
+      renderDisplay();
+    }
+  }
   else if (!strncmp(line, "SET_TIME ", 9)) parseAndSetTime(line);
   else if (!strncmp(line, "SET_REMINDER ", 13)) {
     int hour = -1, minute = -1;
