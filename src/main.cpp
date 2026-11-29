@@ -356,6 +356,16 @@ void pollButtons(uint32_t now) {
         else renderDisplay();
       } else if (held >= SET_LONG_PRESS_MS) {
         enterSettings();
+      } else if (demo.state() == reminder::DemoState::Alarm) {
+        demo.acknowledge();
+        demoLedOn = false;
+        setAlarmLed(false);
+        setAckLed(true);
+        setBuiltinLed(true);
+        Serial.println(F("Demo acknowledged by SET button; real history unchanged."));
+        renderDisplay();
+      } else if (demo.state() == reminder::DemoState::Countdown) {
+        Serial.println(F("Demo countdown active; wait for the demo alarm."));
       } else if (state == reminder::State::Alarm) {
         acknowledgeReminder();
       }
