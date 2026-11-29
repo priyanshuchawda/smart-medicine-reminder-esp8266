@@ -13,26 +13,24 @@ Native logic tests cover 08:00 scheduling, acknowledgement/date rollover,
 restart recovery, storage and RTC error states, invalid dates, timer rollover,
 and the demo's five-second countdown, acknowledgement, and reset behavior.
 
-## Red LED wiring and firmware upload
+## Two-button wiring and firmware upload
 
 1. Disconnect USB before wiring.
-2. Preserve OLED and RTC connections: OLED SCK/SCL to D1, OLED SDA to D2; RTC
-   SCL to D5, RTC SDA to D7. Keep both modules' VCC/GND as they are.
-3. Add the red LED in series with the 220 ohm resistor on D6 as described in
-   `WIRING.md`. Keep the buzzer disconnected.
-4. Reconnect USB and upload: `pio run -t upload --upload-port COM4`.
-5. Open `pio device monitor --port COM4 --baud 115200`.
-6. Send `STATUS`; expected devices are OLED at `0x3C` or `0x3D`, RTC at `0x68`.
-7. Send `DEMO`. OLED displays Medicine / Time: 8:00 AM for five seconds, then
-   D6 blinks and the display asks for serial acknowledgement.
-8. Send `ACKNOWLEDGE`. D6 turns off, the built-in LED lights, and OLED displays
-   Medicine / Taken with a drawn check mark. Demo acknowledgement does not
-   update the RTC or saved real reminder date.
-9. Send `RESET_DEMO` to repeat the sequence. Send `EXIT_DEMO` to return to the
-   live reminder without changing its history.
-10. Test the actual daily alarm separately: after 08:00 RTC time, D6 blinks.
-    Send `ACKNOWLEDGE` to save today's real acknowledgement. Resetting the
-    board should preserve it until the RTC date changes.
+2. Wire OLED and RTC together on D1/SCL and D2/SDA. Keep both modules' VCC/GND
+   as they are.
+3. Connect SET between D5 and GND and CHANGE between D7 and GND.
+4. Use separate series resistors for the D6 red and D0 green LEDs as described
+   in `WIRING.md`. Keep the buzzer disconnected.
+5. Reconnect USB and upload: `pio run -t upload --upload-port COM4`.
+6. Open `pio device monitor --port COM4 --baud 115200` and send `STATUS`;
+   expected devices are OLED at `0x3C` or `0x3D`, RTC at `0x68`.
+7. Send `DEMO`; after the five-second countdown, D6 blinks. Send
+   `ACKNOWLEDGE`; D6 turns off and the OLED shows Medicine / Taken.
+8. For physical control, short SET acknowledges a due reminder. Hold SET for
+   0.8 seconds to enter settings. CHANGE increments a value; SET advances.
+   Hold SET in settings to save and exit.
+9. Settings cover reminder hour/minute and RTC year/month/day/hour/minute.
+   Cycle the RTC date/time values carefully, then confirm the OLED and STATUS.
 
 If a real alarm is already due, DEMO temporarily takes control of the LEDs.
 `EXIT_DEMO` returns control to the real reminder, which resumes if still due.

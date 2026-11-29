@@ -1,63 +1,57 @@
-# Current wiring: OLED, RTC, red and green LEDs
+# Two-button wiring (new firmware)
 
-Preserve the working connections already in place. Disconnect USB power before
-adding the red LED.
+Disconnect USB before moving wires. The new firmware puts the OLED and DS3231
+on one shared I2C bus and uses the former RTC pins for two buttons. Do not run
+this wiring with the old firmware, or the RTC will not be found.
 
 | NodeMCU pin | Connect to |
 |---|---|
 | 3V3 | OLED VDD and DS3231 VCC |
-| GND | OLED GND, DS3231 GND, and LED cathode return |
-| D1 / GPIO5 | OLED SCK/SCL |
-| D2 / GPIO4 | OLED SDA |
-| D5 / GPIO14 | DS3231 SCL |
-| D7 / GPIO13 | DS3231 SDA |
-| D6 / GPIO12 | Red LED anode |
-| D0 / GPIO16 | Green LED anode |
-| LED cathodes | Join together, then through the single 220 ohm resistor to GND |
-| Built-in LED | No external wire; confirmation indicator |
+| GND | OLED GND, DS3231 GND, both button return contacts, LED resistor returns |
+| D1 / GPIO5 | OLED SCK/SCL and DS3231 SCL |
+| D2 / GPIO4 | OLED SDA and DS3231 SDA |
+| D5 / GPIO14 | SET / OK button, other button contact to GND |
+| D7 / GPIO13 | CHANGE / + button, other button contact to GND |
+| D6 / GPIO12 | Red alarm LED anode through its own 220-330 ohm resistor |
+| D0 / GPIO16 | Green confirmation LED anode through its own 220-330 ohm resistor |
+| LED cathodes | Each LED short leg to GND (each has its own series resistor) |
 
-The OLED and RTC use separate I2C pin pairs. Firmware selects the appropriate
-pair before communicating with each device. Keep their existing wiring and
-power connections unchanged.
+Both buttons use `INPUT_PULLUP`; pressing connects the input to GND. For a
+four-leg tactile button, use legs on opposite sides of the internal contact
+pair. Verify with continuity mode if unsure. Do not connect a button to 3V3.
 
-## Red and green LEDs with one shared resistor
+Each LED gets its own resistor in series: GPIO -> resistor -> LED long leg;
+LED short leg -> GND. Do not share one resistor between the LEDs. Use only
+220-330 ohm parts; the earlier red-red-orange-gold resistor is 22 kohm and is
+not suitable for an LED series resistor.
 
-The user's row placement is:
+## Buttons
 
-| Item | Breadboard position |
-|---|---|
-| D6 jumper wire | A10 |
-| D6 jumper | A10 |
-| Red LED long leg (anode) | same row as D6 (through a short jumper if needed) |
-| D0 jumper | separate row to green LED long leg (anode) |
-| Red and green short legs (cathodes) | join in one common row |
-| 220 ohm resistor first leg | common-cathode row |
-| 220 ohm resistor second leg | GND rail |
-| ESP8266 G jumper | GND rail |
+- Short SET press: acknowledge an active reminder.
+- Hold SET for at least 0.8 seconds: open settings.
+- In settings, CHANGE increments the displayed value; short SET advances to
+  the next field.
+- Fields: reminder hour, reminder minute, RTC year, month, day, hour, minute.
+- Hold SET for at least 0.8 seconds in settings to save and exit at any field.
+- Reminder time is stored in LittleFS. Clock date/time is stored by the DS3231.
+- Serial `SET_TIME YYYY-MM-DD HH:MM:SS` and `SET_REMINDER HH:MM` remain
+  available for setup and diagnostics.
 
-Each LED anode connects to its own GPIO output. Join both short legs together,
-then connect that common cathode point through the 220 ohm resistor to GND.
-Firmware drives only one external LED at a time: D6 red blinks during an alarm;
-D0 green lights after acknowledgement. Do not use the LEDs together with this
-shared resistor. For independent simultaneous lighting, each LED needs its own
-series resistor. Confirm breadboard row connections and LED polarity before
-powering.
+## Existing modules and safety
 
-## Buzzer and switch
+The OLED and DS3231 share D1/D2 because their I2C addresses differ (OLED
+`0x3C` or `0x3D`; RTC `0x68`). Keep both powered from 3V3 and common GND.
+Some ZS-042 RTC boards charge their backup cell. Never charge a non-rechargeable
+CR2032; remove the battery while testing if module compatibility is uncertain.
 
-The buzzer stays disconnected. It has no GPIO assignment until its voltage,
-current, and active/passive type are verified and another suitable GPIO is
-chosen. Do not reconnect it to D6; D6 is now the red LED output.
+The buzzer stays disconnected and disabled until its voltage/current and type
+are confirmed. The built-in NodeMCU LED remains available as a secondary
+acknowledgement indicator.
 
-No physical acknowledgement switch is used. Send `ACKNOWLEDGE` over the serial
-monitor when the demo alarm is active or when a real reminder is due.
+## Before applying power
 
-## RTC battery and voltage safety
-
-Keep the OLED and RTC powered from the same 3.3V/GND rails as currently wired.
-I2C signals must remain at or below 3.3V. Check the coin cell and RTC module:
-some ZS-042 boards charge the backup cell while powered. Never charge a
-non-rechargeable CR2032; remove the battery while testing if compatibility is
-uncertain.
-
-Expected addresses: OLED `0x3C` or `0x3D` on D2/D1; DS3231 `0x68` on D7/D5.
+1. Disconnect USB.
+2. Move RTC SCL from D5 to D1 and RTC SDA from D7 to D2. Keep the OLED on D1/D2.
+3. Wire SET between D5 and GND; wire CHANGE between D7 and GND.
+4. Confirm each external LED has its own 220-330 ohm resistor in series.
+5. Reconnect USB and use `STATUS`; expect OLED `0x3C`/`0x3D` and RTC `0x68`.

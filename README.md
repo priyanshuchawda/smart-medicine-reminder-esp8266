@@ -1,40 +1,33 @@
 # Smart Medicine Reminder (ESP8266)
 
-Offline daily reminder for a NodeMCU V3 / ESP-12E, DS3231 RTC, and 0.96-inch
-SSD1306 OLED. The existing OLED wiring (D1/D2) and RTC wiring (D5/D7) are
-preserved. The ESP8266 switches its I2C pin selection between the two modules.
+Offline daily medicine reminder for a NodeMCU V3 / ESP-12E, DS3231 RTC,
+0.96-inch SSD1306 OLED, two push buttons, red LED, and green LED.
 
-The alarm uses a red external LED on D6 through a 220 ohm resistor. The
-NodeMCU's built-in LED lights steadily after acknowledgement. The rocker switch
-is not used; serial `ACKNOWLEDGE` is the confirmation control. The buzzer has no
-GPIO assignment and remains disconnected pending electrical identification.
+## Features
 
-## Reminder and demo behavior
+- Configurable daily reminder hour and minute (default 08:00).
+- RTC date/time can be adjusted with the buttons; the RTC retains it on backup
+  battery.
+- SET short-press acknowledges a due reminder; hold SET for 0.8 seconds to
+  open settings. CHANGE increments values; SET advances fields.
+- Reminder schedule persists in LittleFS across power cycles.
+- Red D6 LED blinks while due; green D0 and the built-in LED turn on after
+  acknowledgement. Each external LED must have its own 220-330 ohm resistor.
+- OLED and RTC share the D1/D2 I2C bus. No Wi-Fi or cloud services are used.
+- Buzzer is disabled until its electrical requirements are verified.
 
-- Real reminder is scheduled daily at 08:00 local RTC time.
-- A pending reminder activates after 08:00, including after an ESP restart.
-- Red D6 LED blinks during a real or demo alarm. The buzzer is disabled.
-- A real reminder acknowledgement is stored in LittleFS by date. A failed save
-  leaves the alarm active and reports an error.
-- A real acknowledgement lights the built-in LED until the RTC date changes.
-- `DEMO` displays Medicine / Time: 8:00 AM for five seconds, then blinks D6.
-  `ACKNOWLEDGE` stops the demo, turns off D6, lights the built-in LED, and shows
-  Medicine / Taken with a graphics-drawn check mark. Demo actions do not change
-  RTC time or real acknowledgement history.
-- `RESET_DEMO` restarts the five-second demo countdown.
-- `EXIT_DEMO` exits the demo immediately and restores any pending real alarm.
-- Wi-Fi is not initialized or used.
+An acknowledgement records the user's button press, not proof that medicine was
+taken. Do not rely on this prototype as the sole reminder for critical medicine.
 
-This records an acknowledgement, not proof that medicine was taken. Do not rely
-on it as the sole reminder for critical medication.
+## Wiring
 
-## Wiring and safety
+Follow [WIRING.md](WIRING.md). **The RTC wiring must be moved before using this
+firmware:** DS3231 SCL goes to D1 and SDA goes to D2, alongside the OLED. SET
+button goes between D5 and GND; CHANGE button goes between D7 and GND. Disconnect
+USB before changing connections. The firmware's pin layout is defined in
+`include/config.h`.
 
-Follow [WIRING.md](WIRING.md). Disconnect USB before changing wires. Keep the
-buzzer and all other external LEDs disconnected. Check the DS3231 coin-cell
-type and charging circuit; a non-rechargeable CR2032 must not be charged.
-
-## Build, test, upload
+## Build and upload
 
 ```powershell
 pio run
@@ -43,34 +36,42 @@ pio run -t upload --upload-port COM4
 pio device monitor --port COM4 --baud 115200
 ```
 
-The project targets `nodemcuv2` (NodeMCU 1.0 / ESP-12E). Change the port if
-Windows assigns a different COM number. RTC time is set explicitly with
-`SET_TIME YYYY-MM-DD HH:MM:SS`; firmware never replaces valid RTC time at boot.
+Change COM4 if Windows assigns a different port. If RTC time is invalid after
+replacing its battery, set it using the serial command below or the on-device
+settings menu.
 
 ## Serial commands
-
-Open the monitor at 115200 baud and send newline-terminated commands:
 
 | Command | Action |
 |---|---|
 | `HELP` | List commands |
-| `STATUS` | Print RTC, display, storage, real reminder, and demo state |
-| `SCAN` | Scan OLED D2/D1 and RTC D7/D5 I2C pin pairs |
-| `SET_TIME YYYY-MM-DD HH:MM:SS` | Validate and set RTC local time |
-| `DEMO` | Show the demo screen, wait five seconds, then blink red LED |
-| `ACKNOWLEDGE` | Acknowledge the active demo or a due real reminder |
-| `RESET_DEMO` | Restart the demo countdown without changing real reminder history |
-| `EXIT_DEMO` | Exit demo and restore the live reminder |
-| `TEST_LED` | Blink built-in LED without changing reminder state |
+| `STATUS` | Show RTC, reminder, OLED, storage and demo state |
+| `SCAN` | Scan shared I2C bus D1/D2 |
+| `SET_TIME YYYY-MM-DD HH:MM:SS` | Set RTC local date/time |
+| `SET_REMINDER HH:MM` | Save daily reminder time (24-hour format) |
+| `ACKNOWLEDGE` | Acknowledge an active demo or due reminder |
+| `DEMO` | Start five-second demo countdown and alarm |
+| `RESET_DEMO` | Restart demo countdown |
+| `EXIT_DEMO` | Exit demo and return to live reminder |
+| `TEST_LED` | Alternate red and green LED outputs briefly |
 
-For example: `SET_TIME 2026-11-28 19:30:00`.
+The on-device settings fields are reminder hour, reminder minute, clock year,
+clock month, clock day, clock hour, and clock minute. CHANGE increments the
+selected value. SET advances; holding SET saves and exits.
 
-## Tests and troubleshooting
+## Troubleshooting and safety
 
-Native logic tests cover daily scheduling, date rollover and restart recovery,
-storage and RTC errors, invalid dates, `millis()` rollover, and the demo
-countdown/acknowledgement/reset flow. See [docs/TESTING.md](docs/TESTING.md) for
-the hardware test sequence.
+- `STATUS` should report the OLED at `0x3C`/`0x3D` and DS3231 at `0x68`.
+- If the RTC is not detected, verify it shares D1/D2 with the OLED and has 3V3
+  and common GND.
+- A four-leg tactile button may connect internally by pairs; use the two
+  terminals that close only when pressed. Inputs use internal pull-ups and
+  connect to GND when pressed.
+- Use a separate 220-330 ohm resistor in series with each LED. Red-red-orange-
+  gold is 22 kohm, too large for an LED series resistor.
+- Check RTC backup-cell charging compatibility. Never charge a non-rechargeable
+  CR2032.
+- Leave the buzzer disconnected until its voltage/current rating is known.
 
-If an I2C module is missing, run `SCAN` and check its assigned pin pair. OLED
-addresses are usually `0x3C` or `0x3D`; the DS3231 is `0x68`.
+Native logic tests are in `test/test_reminder`; manual hardware steps are in
+[WIRING.md](WIRING.md).

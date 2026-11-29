@@ -13,13 +13,14 @@ constexpr uint8_t OLED_ADDRESS_2 = 0x3D;
 constexpr uint32_t BLINK_MS = 500;
 constexpr uint32_t DISPLAY_REFRESH_MS = 500;
 constexpr uint32_t RTC_CHECK_MS = 1000;
-constexpr uint32_t LED_TEST_STEP_MS = 200;
 
 RTC_DS3231 rtc;
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
 reminder::DemoFlow demo;
 reminder::State state = reminder::State::Error;
 uint8_t oledAddress = 0;
+uint8_t alarmHour = DEFAULT_ALARM_HOUR;
+uint8_t alarmMinute = DEFAULT_ALARM_MINUTE;
 bool oledReady = false;
 bool rtcPresent = false;
 bool rtcTimeSet = false;
@@ -44,6 +45,21 @@ char acknowledgedDate[11] = {};
 char serialBuffer[80] = {};
 uint8_t serialLength = 0;
 bool serialOverflow = false;
+bool settingsMode = false;
+uint8_t settingsField = 0;
+reminder::DateTimeParts editedClock{};
+bool setRaw = HIGH;
+bool setStable = HIGH;
+bool changeRaw = HIGH;
+bool changeStable = HIGH;
+uint32_t setChangedAt = 0;
+uint32_t changeChangedAt = 0;
+uint32_t setPressedAt = 0;
+
+constexpr uint8_t SETTINGS_FIELD_COUNT = 7;
+
+void renderDisplay();
+void acknowledgeReminder();
 
 bool probeI2C(uint8_t address) {
   Wire.beginTransmission(address);
@@ -133,6 +149,37 @@ bool persistAckDate(const char *date) {
   return readAckDate(saved, sizeof(saved)) && strcmp(saved, date) == 0;
 }
 
+bool loadSettings() {
+  if (!storageReady) return false;
+  File file = LittleFS.open("/settings.txt", "r");
+  if (!file) {
+    if (!LittleFS.exists("/settings.txt")) return true;
+    return false;
+  }
+  const String line = file.readStringUntil('\n');
+  file.close();
+  int hour = -1;
+  int minute = -1;
+  char extra;
+  if (sscanf(line.c_str(), "%d %d %c", &hour, &minute, &extra) != 2 ||
+      hour < 0 || hour > 23 || minute < 0 || minute > 59) return false;
+  alarmHour = static_cast<uint8_t>(hour);
+  alarmMinute = static_cast<uint8_t>(minute);
+  return true;
+}
+
+bool saveSettings() {
+  if (!storageReady) return false;
+  File file = LittleFS.open("/settings.tmp", "w");
+  if (!file) return false;
+  const size_t written = file.printf("%u %u\n", alarmHour, alarmMinute);
+  file.flush();
+  file.close();
+  if (!written || !LittleFS.exists("/settings.tmp")) return false;
+  if (LittleFS.exists("/settings.txt") && !LittleFS.remove("/settings.txt")) return false;
+  return LittleFS.rename("/settings.tmp", "/settings.txt");
+}
+
 bool refreshRtc(bool report) {
   selectRtcBus();
   rtcValidNow = false;
@@ -172,7 +219,7 @@ bool refreshRtc(bool report) {
     storageFault = false;
   }
   state = reminder::deriveState(true, storageReady && !storageFault,
-      acknowledgedToday, reminder::dueAtOrAfter(currentTime, ALARM_HOUR, ALARM_MINUTE));
+      acknowledgedToday, reminder::dueAtOrAfter(currentTime, alarmHour, alarmMinute));
   return true;
 }
 
@@ -208,12 +255,126 @@ void renderDemoDisplay() {
   }
 }
 
+void renderSettingsDisplay() {
+  static const char *labels[SETTINGS_FIELD_COUNT] = {
+      "Reminder hour", "Reminder minute", "Clock year", "Clock month",
+      "Clock day", "Clock hour", "Clock minute"};
+  char value[20];
+  switch (settingsField) {
+    case 0: snprintf(value, sizeof(value), "%02u", alarmHour); break;
+    case 1: snprintf(value, sizeof(value), "%02u", alarmMinute); break;
+    case 2: snprintf(value, sizeof(value), "%04d", editedClock.year); break;
+    case 3: snprintf(value, sizeof(value), "%02d", editedClock.month); break;
+    case 4: snprintf(value, sizeof(value), "%02d", editedClock.day); break;
+    case 5: snprintf(value, sizeof(value), "%02d", editedClock.hour); break;
+    default: snprintf(value, sizeof(value), "%02d", editedClock.minute); break;
+  }
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println(F("SETTINGS"));
+  display.drawLine(0, 11, 127, 11, SSD1306_WHITE);
+  display.setTextSize(2);
+  display.setCursor(0, 20);
+  display.println(labels[settingsField]);
+  display.setCursor(0, 42);
+  display.print(value);
+  display.setTextSize(1);
+  display.setCursor(37, 48);
+  display.println(F("CHANGE:+  SET:next"));
+}
+
+void enterSettings() {
+  if (demo.state() != reminder::DemoState::Idle) demo.reset();
+  editedClock = rtcValidNow ? currentTime : fromRtc(DateTime(__DATE__, __TIME__));
+  settingsField = 0;
+  settingsMode = true;
+  ledTestRunning = false;
+  setAlarmLed(false);
+  setAckLed(false);
+  setBuiltinLed(false);
+  Serial.println(F("Settings opened. CHANGE adjusts; SET advances. Long SET saves and exits."));
+  renderDisplay();
+}
+
+void finishSettings() {
+  settingsMode = false;
+  if (!saveSettings()) {
+    storageFault = true;
+    Serial.println(F("ERROR: reminder schedule could not be saved to LittleFS."));
+  } else {
+    storageFault = false;
+    Serial.printf("Reminder saved: %02u:%02u.\n", alarmHour, alarmMinute);
+  }
+  if (rtcPresent && reminder::validDateTime(editedClock)) {
+    selectRtcBus();
+    rtc.adjust(DateTime(editedClock.year, editedClock.month, editedClock.day,
+                        editedClock.hour, editedClock.minute, 0));
+    dateInitialized = false;
+    refreshRtc(true);
+    Serial.println(F("RTC updated from button settings."));
+  }
+  renderDisplay();
+}
+
+void incrementSetting() {
+  switch (settingsField) {
+    case 0: alarmHour = static_cast<uint8_t>((alarmHour + 1) % 24); break;
+    case 1: alarmMinute = static_cast<uint8_t>((alarmMinute + 1) % 60); break;
+    case 2: editedClock.year = editedClock.year >= 2099 ? 2000 : editedClock.year + 1; break;
+    case 3: editedClock.month = editedClock.month >= 12 ? 1 : editedClock.month + 1; break;
+    case 4: editedClock.day = editedClock.day >= 31 ? 1 : editedClock.day + 1; break;
+    case 5: editedClock.hour = (editedClock.hour + 1) % 24; break;
+    case 6: editedClock.minute = (editedClock.minute + 1) % 60; break;
+  }
+  while (!reminder::validDateTime(editedClock) && editedClock.day > 1) --editedClock.day;
+  renderDisplay();
+}
+
+bool updateButton(uint8_t pin, bool &raw, bool &stable,
+                  uint32_t &changedAt, uint32_t now) {
+  const bool sample = digitalRead(pin);
+  if (sample != raw) {
+    raw = sample;
+    changedAt = now;
+  }
+  if (raw != stable && reminder::elapsed(now, changedAt, BUTTON_DEBOUNCE_MS)) {
+    stable = raw;
+    return true;
+  }
+  return false;
+}
+
+void pollButtons(uint32_t now) {
+  if (updateButton(SET_BUTTON_PIN, setRaw, setStable, setChangedAt, now)) {
+    if (setStable == LOW) {
+      setPressedAt = now;
+    } else {
+      const uint32_t held = now - setPressedAt;
+      if (settingsMode) {
+        if (held >= SET_LONG_PRESS_MS) finishSettings();
+        else if (++settingsField >= SETTINGS_FIELD_COUNT) finishSettings();
+        else renderDisplay();
+      } else if (held >= SET_LONG_PRESS_MS) {
+        enterSettings();
+      } else if (state == reminder::State::Alarm) {
+        acknowledgeReminder();
+      }
+    }
+  }
+  if (updateButton(CHANGE_BUTTON_PIN, changeRaw, changeStable,
+                   changeChangedAt, now) && changeStable == LOW && settingsMode) {
+    incrementSetting();
+  }
+}
+
 void renderDisplay() {
   if (!oledReady) return;
   selectOledBus();
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
-  if (demo.state() != reminder::DemoState::Idle) {
+  if (settingsMode) {
+    renderSettingsDisplay();
+  } else if (demo.state() != reminder::DemoState::Idle) {
     renderDemoDisplay();
   } else {
     display.setTextSize(1);
@@ -242,7 +403,7 @@ void renderDisplay() {
       display.println(F("Medicine Taken"));
       drawCheckMark(91, 40);
     } else {
-      display.println(F("Next dose 08:00"));
+      display.printf("Next dose %02u:%02u", alarmHour, alarmMinute);
       display.setCursor(0, 55);
       display.println(F("Waiting"));
     }
@@ -251,7 +412,7 @@ void renderDisplay() {
 }
 
 void acknowledgeReminder() {
-  const bool due = rtcValidNow && reminder::dueAtOrAfter(currentTime, ALARM_HOUR, ALARM_MINUTE);
+  const bool due = rtcValidNow && reminder::dueAtOrAfter(currentTime, alarmHour, alarmMinute);
   if (!reminder::mayAcknowledge(state, due)) return;
   if (!persistAckDate(currentDateKey)) {
     storageFault = true;
@@ -286,8 +447,7 @@ void scanBus(uint8_t sda, uint8_t scl, const char *label) {
 }
 
 void scanI2C() {
-  scanBus(OLED_SDA_PIN, OLED_SCL_PIN, "OLED bus D2/D1");
-  scanBus(RTC_SDA_PIN, RTC_SCL_PIN, "RTC bus D7/D5");
+  scanBus(OLED_SDA_PIN, OLED_SCL_PIN, "shared OLED/RTC bus D2/D1");
 }
 
 void printStatus() {
@@ -307,12 +467,15 @@ void printStatus() {
   Serial.printf("Saved acknowledgement date: %s\n", acknowledgedDate[0] ? acknowledgedDate : "none");
   Serial.printf("LittleFS: %s\n", storageReady ? "ready" : "error");
   Serial.printf("Demo: %s\n", demoStateName(demo.state()));
+  Serial.printf("Reminder time: %02u:%02u\n", alarmHour, alarmMinute);
+  Serial.println(F("Buttons: SET=D5, CHANGE=D7 (active-low)"));
   Serial.println(F("Buzzer: disabled; no GPIO assigned"));
 }
 
 void printHelp() {
   Serial.println(F("Commands: HELP, STATUS, SCAN, SET_TIME YYYY-MM-DD HH:MM:SS,"));
-  Serial.println(F("          ACKNOWLEDGE, DEMO, RESET_DEMO, EXIT_DEMO, TEST_LED"));
+  Serial.println(F("          SET_REMINDER HH:MM, ACKNOWLEDGE, DEMO, RESET_DEMO,"));
+  Serial.println(F("          EXIT_DEMO, TEST_LED. Hold SET for on-device settings."));
 }
 
 bool parseAndSetTime(char *command) {
@@ -345,6 +508,22 @@ void processCommand(char *line) {
   else if (!strcmp(line, "STATUS")) { refreshRtc(false); printStatus(); }
   else if (!strcmp(line, "SCAN")) scanI2C();
   else if (!strncmp(line, "SET_TIME ", 9)) parseAndSetTime(line);
+  else if (!strncmp(line, "SET_REMINDER ", 13)) {
+    int hour = -1, minute = -1;
+    char extra;
+    if (sscanf(line + 13, "%d:%d %c", &hour, &minute, &extra) != 2 ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      Serial.println(F("Usage: SET_REMINDER HH:MM (24-hour local time)"));
+    } else {
+      alarmHour = static_cast<uint8_t>(hour);
+      alarmMinute = static_cast<uint8_t>(minute);
+      if (!saveSettings()) Serial.println(F("ERROR: could not save reminder time."));
+      else Serial.printf("Reminder time saved: %02u:%02u\n", alarmHour, alarmMinute);
+      dateInitialized = false;
+      refreshRtc(false);
+      renderDisplay();
+    }
+  }
   else if (!strcmp(line, "DEMO") || !strcmp(line, "RESET_DEMO")) {
     demo.start(millis());
     demoLedOn = false;
@@ -425,6 +604,10 @@ void initializeStorage() {
   if (!storageReady) {
     storageFault = true;
     Serial.println(F("ERROR: LittleFS mount failed; acknowledgements cannot persist."));
+  } else if (!loadSettings()) {
+    alarmHour = DEFAULT_ALARM_HOUR;
+    alarmMinute = DEFAULT_ALARM_MINUTE;
+    Serial.println(F("ERROR: settings file invalid; using default reminder 08:00."));
   }
 }
 
@@ -453,6 +636,12 @@ void updateLedTest(uint32_t now) {
 }
 
 void updateAlarmLeds(uint32_t now) {
+  if (settingsMode) {
+    setAlarmLed(false);
+    setAckLed(false);
+    setBuiltinLed(false);
+    return;
+  }
   const reminder::DemoState demoState = demo.state();
   if (demoState != reminder::DemoState::Idle) {
     if (demoState == reminder::DemoState::Alarm &&
@@ -471,7 +660,7 @@ void updateAlarmLeds(uint32_t now) {
 
   const bool alarmDue = state == reminder::State::Alarm ||
       (storageFault && rtcValidNow &&
-       reminder::dueAtOrAfter(currentTime, ALARM_HOUR, ALARM_MINUTE) && !acknowledgedToday);
+       reminder::dueAtOrAfter(currentTime, alarmHour, alarmMinute) && !acknowledgedToday);
   if (alarmDue && reminder::elapsed(now, lastBlinkAt, BLINK_MS)) {
     lastBlinkAt = now;
     realLedOn = !realLedOn;
@@ -489,16 +678,20 @@ void setup() {
   pinMode(STATUS_LED_PIN, OUTPUT);
   pinMode(ALARM_LED_PIN, OUTPUT);
   pinMode(ACK_LED_PIN, OUTPUT);
+  pinMode(SET_BUTTON_PIN, INPUT_PULLUP);
+  pinMode(CHANGE_BUTTON_PIN, INPUT_PULLUP);
   setBuiltinLed(false);
   setAlarmLed(false);
   setAckLed(false);
   initializeI2CDevices();
   initializeStorage();
+  Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
   if (rtcPresent) refreshRtc(true);
   else state = reminder::State::Error;
   setBuiltinLed(state == reminder::State::Acknowledged);
   renderDisplay();
-  Serial.println(F("Medicine reminder ready. Daily schedule: 08:00 local RTC time."));
+  Serial.printf("Medicine reminder ready. Daily schedule: %02u:%02u local RTC time.\n",
+                alarmHour, alarmMinute);
   printHelp();
 }
 
@@ -507,6 +700,7 @@ void loop() {
   const uint32_t now = millis();
   updateDemo(now);
   updateLedTest(now);
+  pollButtons(now);
   if (reminder::elapsed(now, lastRtcCheckAt, RTC_CHECK_MS)) {
     lastRtcCheckAt = now;
     refreshRtc(false);
