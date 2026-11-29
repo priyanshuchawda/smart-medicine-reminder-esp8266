@@ -271,16 +271,16 @@ void renderSettingsDisplay() {
   }
   display.setTextSize(1);
   display.setCursor(0, 0);
-  display.println(F("SETTINGS"));
-  display.drawLine(0, 11, 127, 11, SSD1306_WHITE);
-  display.setTextSize(2);
-  display.setCursor(0, 20);
+  display.printf("SETTINGS %u/%u", settingsField + 1, SETTINGS_FIELD_COUNT);
+  display.drawLine(0, 10, 127, 10, SSD1306_WHITE);
+  display.setCursor(0, 15);
   display.println(labels[settingsField]);
-  display.setCursor(0, 42);
+  display.setTextSize(3);
+  display.setCursor(0, 27);
   display.print(value);
   display.setTextSize(1);
-  display.setCursor(37, 48);
-  display.println(F("CHANGE:+  SET:next"));
+  display.setCursor(0, 55);
+  display.println(F("CHANGE:+  SET:Next"));
 }
 
 void enterSettings() {
@@ -346,6 +346,7 @@ bool updateButton(uint8_t pin, bool &raw, bool &stable,
 
 void pollButtons(uint32_t now) {
   if (updateButton(SET_BUTTON_PIN, setRaw, setStable, setChangedAt, now)) {
+    Serial.println(setStable == LOW ? F("BUTTON SET pressed") : F("BUTTON SET released"));
     if (setStable == LOW) {
       setPressedAt = now;
     } else {
@@ -372,8 +373,9 @@ void pollButtons(uint32_t now) {
     }
   }
   if (updateButton(CHANGE_BUTTON_PIN, changeRaw, changeStable,
-                   changeChangedAt, now) && changeStable == LOW && settingsMode) {
-    incrementSetting();
+                   changeChangedAt, now)) {
+    Serial.println(changeStable == LOW ? F("BUTTON CHANGE pressed") : F("BUTTON CHANGE released"));
+    if (changeStable == LOW && settingsMode) incrementSetting();
   }
 }
 
